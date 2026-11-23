@@ -19,6 +19,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import { HrGuard, SignedInGuard } from '../auth/hr.guard';
 import { CurrentPrincipal, type Principal } from '../auth/principal';
+import { inlineDisposition } from './content-disposition';
 import { MAX_DOCUMENT_BYTES, tooLarge, type UploadInput } from './document.validation';
 import { DocumentsService } from './documents.service';
 
@@ -54,7 +55,7 @@ export class DocumentsController {
     const doc = await this.documents.content(p, id, docId);
     res.set({
       'Content-Type': doc.contentType,
-      'Content-Disposition': `inline; filename*=UTF-8''${encodeURIComponent(doc.fileName)}`,
+      'Content-Disposition': inlineDisposition(doc.fileName),
       'X-Content-Type-Options': 'nosniff',
     });
     return new StreamableFile(doc.content);
