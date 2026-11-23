@@ -1,12 +1,15 @@
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { ApiError } from '../api/client'
 import * as departments from '../api/departments'
+import * as documents from '../api/documents'
 import * as employees from '../api/employees'
 import { EmployeeRecordPage } from './EmployeeRecordPage'
 
 vi.mock('../api/departments')
 vi.mock('../api/employees')
+vi.mock('../api/documents')
 const emp = vi.mocked(employees)
+const docs = vi.mocked(documents)
 const dept = vi.mocked(departments)
 
 const record: employees.EmployeeRecord = {
@@ -95,11 +98,26 @@ describe('EmployeeRecordPage: existing record', () => {
     expect(screen.getByText('Raj Shah, Spouse, +44 7700 900999')).toBeInTheDocument()
   })
 
-  it('shows the forbidden state on a 403 (AC7)', async () => {
+  it('shows the documents view when the record itself is HR-only and the load is refused', async () => {
     emp.getEmployee.mockRejectedValue(new ApiError(403, {}))
+    docs.listDocuments.mockResolvedValue({ documents: [], canUpload: false })
     render(<EmployeeRecordPage employeeId="e1" {...props} />)
-    expect(await screen.findByText("You can't edit this record")).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Back to employee record' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'My documents' })).toBeInTheDocument()
+    expect(docs.listDocuments).toHaveBeenCalledWith('e1')
+    expect(screen.queryByText("You can't edit this record")).not.toBeInTheDocument()
+  })
+
+  it('shows the Details and Documents tabs, Details first', async () => {
+    docs.listDocuments.mockResolvedValue({ documents: [], canUpload: true })
+    render(<EmployeeRecordPage employeeId="e1" {...props} />)
+    await screen.findByRole('heading', { name: 'Priya Shah' })
+    expect(screen.getByRole('tab', { name: 'Details' })).toHaveAttribute('aria-selected', 'true')
+    expect(screen.getByLabelText('Job title')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Documents' }))
+    expect(screen.getByRole('tab', { name: 'Documents' })).toHaveAttribute('aria-selected', 'true')
+    expect(await screen.findByRole('heading', { name: 'Documents for Priya Shah' })).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('tab', { name: 'Details' }))
+    expect(screen.getByLabelText('Job title')).toBeInTheDocument()
   })
 
   it('opens the departments screen from Manage departments', async () => {

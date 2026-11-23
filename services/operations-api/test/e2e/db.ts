@@ -17,6 +17,16 @@ export async function seedTopOfOrg(tenantId: string, departmentId: string): Prom
   }
 }
 
+/** Links a sign-in identity to an employee record, as the (not yet built) provisioning of employees.user_id will. */
+export async function linkUser(tenantId: string, employeeId: string, userId: string): Promise<void> {
+  const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+  try {
+    await pool.query('update employees set user_id = $3 where tenant_id = $1 and id = $2', [tenantId, employeeId, userId]);
+  } finally {
+    await pool.end();
+  }
+}
+
 /** Reads audit actions for a tenant, oldest first. */
 export async function auditActions(tenantId: string): Promise<string[]> {
   const pool = new Pool({ connectionString: process.env.DATABASE_URL });

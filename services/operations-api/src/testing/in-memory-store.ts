@@ -1,6 +1,14 @@
 import type { AuditEntry } from '../audit/audit.repository';
 import { ApiError } from '../common/api-error';
 import { DepartmentsRepository, type DepartmentDto, type DepartmentsTx } from '../departments/departments.repository';
+import type { DocumentType } from '../documents/document.validation';
+import {
+  DocumentsRepository,
+  formatOf,
+  type DocumentSummary,
+  type DocumentsTx,
+  type NewDocument,
+} from '../documents/documents.repository';
 import {
   EmployeesRepository,
   type EmergencyContactInput,
@@ -10,20 +18,38 @@ import {
 } from '../employees/employees.repository';
 
 type Dept = { id: string; tenantId: string; name: string };
-type Emp = { id: string; tenantId: string; fields: EmployeeFields; contacts: EmergencyContactInput[] };
+type Emp = { id: string; tenantId: string; fields: EmployeeFields; contacts: EmergencyContactInput[]; userId: string | null };
+type Doc = NewDocument & { tenantId: string; employeeId: string; uploadedAt: string };
 
 /** Shared in-memory state behind both repositories, so specs can observe cross-aggregate effects. */
 export class InMemoryStore {
   departments: Dept[] = [];
   employees: Emp[] = [];
   audit: AuditEntry[] = [];
+  documents: Doc[] = [];
 
   seedDepartment(tenantId: string, id: string, name: string) {
     this.departments.push({ id, tenantId, name });
   }
 
-  seedEmployee(tenantId: string, id: string, fields: EmployeeFields) {
-    this.employees.push({ id, tenantId, fields, contacts: [] });
+  seedEmployee(tenantId: string, id: string, fields: EmployeeFields, userId: string | null = null) {
+    this.employees.push({ id, tenantId, fields, contacts: [], userId });
+  }
+
+  seedDocument(tenantId: string, employeeId: string, doc: { fileName: string; documentType: DocumentType }): string {
+    const id = `doc-${this.documents.length + 1}`;
+    this.documents.push({
+      id,
+      tenantId,
+      employeeId,
+      documentType: doc.documentType,
+      fileName: doc.fileName,
+      contentType: 'application/pdf',
+      content: Buffer.from('%PDF-'),
+      uploadedBy: 'seed',
+      uploadedAt: new Date(0).toISOString(),
+    });
+    return id;
   }
 
   private count(d: Dept) {
@@ -94,6 +120,44 @@ export class InMemoryDepartmentsRepository extends DepartmentsRepository {
   }
 }
 
+export class InMemoryDocumentsRepository extends DocumentsRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  private summary(d: Doc): DocumentSummary {
+    return { id: d.id, documentType: d.documentType, fileName: d.fileName, format: formatOf(d.contentType), uploadedAt: d.uploadedAt };
+  }
+
+  async employeeOwner(tenantId: string, employeeId: string) {
+    const e = this.store.employees.find((x) => x.tenantId === tenantId && x.id === employeeId);
+    return e ? { userId: e.userId } : null;
+  }
+
+  async list(tenantId: string, employeeId: string) {
+    return this.store.documents.filter((d) => d.tenantId === tenantId && d.employeeId === employeeId).map((d) => this.summary(d));
+  }
+
+  async content(tenantId: string, employeeId: string, id: string) {
+    const d = this.store.documents.find((x) => x.tenantId === tenantId && x.employeeId === employeeId && x.id === id);
+    return d ? { fileName: d.fileName, contentType: d.contentType, content: d.content } : null;
+  }
+
+  async transaction<T>(work: (tx: DocumentsTx) => Promise<T>): Promise<T> {
+    const s = this.store;
+    return work({
+      insert: async (tenantId, employeeId, doc: NewDocument) => {
+        const stored = { ...doc, tenantId, employeeId, uploadedAt: new Date().toISOString() };
+        s.documents.push(stored);
+        return this.summary(stored);
+      },
+      audit: async (entry) => {
+        s.audit.push(entry);
+      },
+    });
+  }
+}
+
 export class InMemoryEmployeesRepository extends EmployeesRepository {
   constructor(private readonly store: InMemoryStore) {
     super();
@@ -114,7 +178,7 @@ export class InMemoryEmployeesRepository extends EmployeesRepository {
       departmentExists: async (t, id) => s.departments.some((d) => d.tenantId === t && d.id === id),
       employeeExists: async (t, id) => s.employees.some((e) => e.tenantId === t && e.id === id),
       insert: async (t, id, fields) => {
-        s.employees.push({ id, tenantId: t, fields: { ...fields }, contacts: [] });
+        s.employees.push({ id, tenantId: t, fields: { ...fields }, contacts: [], userId: null });
       },
       update: async (t, id, patch) => {
         Object.assign(find(t, id).fields, patch);

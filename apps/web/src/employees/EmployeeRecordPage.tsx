@@ -5,6 +5,7 @@ import { createEmployee, getEmployee, listManagerOptions, updateEmployee, type E
 import { Toast } from '../components/Toast'
 import { EmergencyContactModal } from './EmergencyContactModal'
 import { EmployeeForm, FIELD_IDS, type FieldErrors } from './EmployeeForm'
+import { EmployeeDocuments } from './EmployeeDocuments'
 import { validateEmployeeForm, type EmployeeFormValues, type RequiredField } from './employeeValidation'
 
 const BLANK: EmployeeFormValues = {
@@ -33,7 +34,13 @@ const toValues = (r: EmployeeRecord): EmployeeFormValues => ({
 
 const isForbidden = (err: unknown) => err instanceof ApiError && err.status === 403
 
-type Load = 'loading' | 'ready' | 'forbidden' | 'error'
+// 'documentsOnly': the HR-only record could not be read, but the employee may still see their documents.
+type Load = 'loading' | 'ready' | 'forbidden' | 'documentsOnly' | 'error'
+type Tab = 'details' | 'documents'
+const TABS: { id: Tab; label: string }[] = [
+  { id: 'details', label: 'Details' },
+  { id: 'documents', label: 'Documents' },
+]
 type Props = { employeeId: string | 'new'; onManageDepartments: () => void; onSaved?: (employeeId: string) => void }
 
 export function EmployeeRecordPage({ employeeId, onManageDepartments, onSaved }: Props) {
@@ -46,10 +53,12 @@ export function EmployeeRecordPage({ employeeId, onManageDepartments, onSaved }:
   const [saving, setSaving] = useState(false)
   const [contactEdit, setContactEdit] = useState<{ index: number | null } | null>(null)
   const [toast, setToast] = useState<string | null>(null)
+  const [tab, setTab] = useState<Tab>('details')
   const clearToast = useCallback(() => setToast(null), [])
 
   useEffect(() => {
     setLoad('loading')
+    setTab('details')
     Promise.all([listDepartments(), listManagerOptions(), employeeId === 'new' ? null : getEmployee(employeeId)]).then(
       ([depts, mgrs, rec]) => {
         setDepartments(depts)
@@ -59,7 +68,7 @@ export function EmployeeRecordPage({ employeeId, onManageDepartments, onSaved }:
         setErrors({})
         setLoad('ready')
       },
-      (err) => setLoad(isForbidden(err) ? 'forbidden' : 'error'),
+      (err) => setLoad(isForbidden(err) ? (employeeId === 'new' ? 'forbidden' : 'documentsOnly') : 'error'),
     )
   }, [employeeId])
 
@@ -137,6 +146,8 @@ export function EmployeeRecordPage({ employeeId, onManageDepartments, onSaved }:
     )
   }
 
+  if (load === 'documentsOnly') return <EmployeeDocuments employeeId={employeeId} />
+
   if (load === 'forbidden') {
     return (
       <div className="empty-state" role="alert">
@@ -166,6 +177,19 @@ export function EmployeeRecordPage({ employeeId, onManageDepartments, onSaved }:
           Manage departments
         </button>
       </div>
+      {!isNew && (
+        <div className="tabs" role="tablist" aria-label="Employee record">
+          {TABS.map((t) => (
+            <button key={t.id} type="button" className="tab" role="tab" aria-selected={tab === t.id} onClick={() => setTab(t.id)}>
+              {t.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {!isNew && tab === 'documents' ? (
+        <EmployeeDocuments employeeId={record.id} employeeName={record.fullName} />
+      ) : (
+        <>
       {isNew && <p className="lead">Name and job details are required. Contact details and emergency contacts can be added now or later.</p>}
       {Object.keys(errors).length > 0 && (
         <div className="alert alert-danger" role="alert">
@@ -192,6 +216,8 @@ export function EmployeeRecordPage({ employeeId, onManageDepartments, onSaved }:
           onSave={saveContact}
           onClose={() => setContactEdit(null)}
         />
+      )}
+        </>
       )}
       {toast && <Toast message={toast} onDone={clearToast} />}
     </div>

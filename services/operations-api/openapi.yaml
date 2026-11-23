@@ -68,8 +68,57 @@ paths:
         '403': { description: Not HR }
         '404': { description: Not found in this tenant }
         '422': { description: Invalid, content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } } }
+  /employees/{id}/documents:
+    get:
+      summary: List an employee's documents, without file bytes (HR, or the employee the record is linked to)
+      responses:
+        '200': { description: Documents and whether the caller may upload, content: { application/json: { schema: { $ref: '#/components/schemas/DocumentList' } } } }
+        '401': { description: Not signed in }
+        '403': { description: Neither HR nor the employee; same answer whether or not the employee exists }
+        '404': { description: HR only, no such employee in this tenant }
+    post:
+      summary: Upload a document (HR only). PDF, JPG or PNG up to 10 MB; the type is checked by extension and file signature
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [documentType, file]
+              properties:
+                documentType: { type: string, enum: [Contract, ID, Certificate] }
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: Stored, content: { application/json: { schema: { $ref: '#/components/schemas/Document' } } } }
+        '403': { description: Not HR }
+        '404': { description: No such employee in this tenant }
+        '413': { description: File larger than 10 MB, content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } } }
+        '422': { description: Unknown document type, no file or a file type that is not allowed, content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } } }
+  /employees/{id}/documents/{docId}/content:
+    get:
+      summary: The stored file, inline (HR, or the employee the record is linked to)
+      responses:
+        '200': { description: The file bytes, content: { application/pdf: {}, image/jpeg: {}, image/png: {} } }
+        '401': { description: Not signed in }
+        '403': { description: Neither HR nor the employee }
+        '404': { description: No such document }
 components:
   schemas:
+    Document:
+      type: object
+      required: [id, documentType, fileName, format, uploadedAt]
+      properties:
+        id: { type: string }
+        documentType: { type: string, enum: [Contract, ID, Certificate] }
+        fileName: { type: string }
+        format: { type: string, enum: [PDF, JPG, PNG] }
+        uploadedAt: { type: string, format: date-time }
+    DocumentList:
+      type: object
+      required: [documents, canUpload]
+      properties:
+        documents: { type: array, items: { $ref: '#/components/schemas/Document' } }
+        canUpload: { type: boolean }
     DepartmentName:
       type: object
       required: [name]
