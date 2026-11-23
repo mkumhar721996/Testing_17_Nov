@@ -68,8 +68,60 @@ paths:
         '403': { description: Not HR }
         '404': { description: Not found in this tenant }
         '422': { description: Invalid, content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } } }
+  /employees/{id}/documents:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: List an employee's documents (HR, or the employee the record is linked to)
+      responses:
+        '200': { description: Documents, content: { application/json: { schema: { $ref: '#/components/schemas/DocumentList' } } } }
+        '403': { description: Neither HR nor the employee }
+        '404': { description: Not found in this tenant (HR only) }
+    post:
+      summary: Upload a document - PDF, JPG or PNG up to 10 MB (HR only)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [documentType, file]
+              properties:
+                documentType: { type: string, enum: [Contract, ID, Certificate] }
+                file: { type: string, format: binary }
+      responses:
+        '201': { description: Stored, content: { application/json: { schema: { $ref: '#/components/schemas/EmployeeDocument' } } } }
+        '403': { description: Not HR }
+        '404': { description: Not found in this tenant }
+        '413': { description: File larger than 10 MB, content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } } }
+        '422': { description: File type not allowed or field missing, content: { application/json: { schema: { $ref: '#/components/schemas/ValidationError' } } } }
+  /employees/{id}/documents/{docId}/content:
+    parameters:
+      - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: docId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      summary: Read a document's bytes (HR, or the employee the record is linked to)
+      responses:
+        '200': { description: The file, content: { application/pdf: {}, image/jpeg: {}, image/png: {} } }
+        '403': { description: Neither HR nor the employee }
+        '404': { description: Not found in this tenant }
 components:
   schemas:
+    EmployeeDocument:
+      type: object
+      required: [id, documentType, fileName, format, uploadedAt]
+      properties:
+        id: { type: string }
+        documentType: { type: string, enum: [Contract, ID, Certificate] }
+        fileName: { type: string }
+        format: { type: string, enum: [PDF, JPG, PNG] }
+        uploadedAt: { type: string, format: date-time }
+    DocumentList:
+      type: object
+      required: [documents, canUpload]
+      properties:
+        documents: { type: array, items: { $ref: '#/components/schemas/EmployeeDocument' } }
+        canUpload: { type: boolean }
     DepartmentName:
       type: object
       required: [name]

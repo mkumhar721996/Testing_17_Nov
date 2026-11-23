@@ -1,6 +1,8 @@
 import type { AuditEntry } from '../audit/audit.repository';
 import { ApiError } from '../common/api-error';
 import { DepartmentsRepository, type DepartmentDto, type DepartmentsTx } from '../departments/departments.repository';
+import type { DocumentType } from '../documents/document.validation';
+import { DocumentsRepository, formatOf, type DocumentsTx, type DocumentSummary } from '../documents/documents.repository';
 import {
   EmployeesRepository,
   type EmergencyContactInput,
@@ -10,20 +12,28 @@ import {
 } from '../employees/employees.repository';
 
 type Dept = { id: string; tenantId: string; name: string };
-type Emp = { id: string; tenantId: string; fields: EmployeeFields; contacts: EmergencyContactInput[] };
+type Emp = { id: string; tenantId: string; fields: EmployeeFields; contacts: EmergencyContactInput[]; userId?: string };
+type Doc = { tenantId: string; employeeId: string; summary: DocumentSummary; contentType: string; content: Buffer };
 
-/** Shared in-memory state behind both repositories, so specs can observe cross-aggregate effects. */
+/** Shared in-memory state behind the repositories, so specs can observe cross-aggregate effects. */
 export class InMemoryStore {
   departments: Dept[] = [];
   employees: Emp[] = [];
+  documents: Doc[] = [];
   audit: AuditEntry[] = [];
 
   seedDepartment(tenantId: string, id: string, name: string) {
     this.departments.push({ id, tenantId, name });
   }
 
-  seedEmployee(tenantId: string, id: string, fields: EmployeeFields) {
-    this.employees.push({ id, tenantId, fields, contacts: [] });
+  seedEmployee(tenantId: string, id: string, fields: EmployeeFields, userId?: string) {
+    this.employees.push({ id, tenantId, fields, contacts: [], userId });
+  }
+
+  seedDocument(tenantId: string, employeeId: string, doc: { fileName: string; documentType: DocumentType }) {
+    const summary: DocumentSummary = { id: `doc-${this.documents.length + 1}`, format: 'PDF', uploadedAt: new Date().toISOString(), ...doc };
+    this.documents.push({ tenantId, employeeId, summary, contentType: 'application/pdf', content: Buffer.from('%PDF-') });
+    return summary;
   }
 
   private count(d: Dept) {
@@ -86,6 +96,46 @@ export class InMemoryDepartmentsRepository extends DepartmentsRepository {
         const d = find(t, id)!;
         if (s.dto(d).employeeCount > 0) throw new ApiError(409, 'DEPARTMENT_HAS_EMPLOYEES', 'The department still has employees');
         s.departments = s.departments.filter((x) => x !== d);
+      },
+      audit: async (entry) => {
+        s.audit.push(entry);
+      },
+    });
+  }
+}
+
+export class InMemoryDocumentsRepository extends DocumentsRepository {
+  constructor(private readonly store: InMemoryStore) {
+    super();
+  }
+
+  async employeeOwner(tenantId: string, employeeId: string) {
+    const e = this.store.employees.find((x) => x.tenantId === tenantId && x.id === employeeId);
+    return e ? { userId: e.userId ?? null } : null;
+  }
+
+  async list(tenantId: string, employeeId: string) {
+    return this.store.documents.filter((d) => d.tenantId === tenantId && d.employeeId === employeeId).map((d) => ({ ...d.summary }));
+  }
+
+  async content(tenantId: string, employeeId: string, id: string) {
+    const d = this.store.documents.find((x) => x.tenantId === tenantId && x.employeeId === employeeId && x.summary.id === id);
+    return d ? { fileName: d.summary.fileName, contentType: d.contentType, content: d.content } : null;
+  }
+
+  async transaction<T>(work: (tx: DocumentsTx) => Promise<T>): Promise<T> {
+    const s = this.store;
+    return work({
+      insert: async (tenantId, employeeId, id, u) => {
+        const summary: DocumentSummary = {
+          id,
+          documentType: u.documentType,
+          fileName: u.fileName,
+          format: formatOf(u.contentType),
+          uploadedAt: new Date().toISOString(),
+        };
+        s.documents.push({ tenantId, employeeId, summary, contentType: u.contentType, content: u.content });
+        return summary;
       },
       audit: async (entry) => {
         s.audit.push(entry);

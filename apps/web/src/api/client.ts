@@ -16,18 +16,32 @@ export function getAccessToken(): string | null {
 
 type Init = { method?: string; body?: unknown }
 
-/** Calls the Operations API with JSON and the bearer token; throws ApiError on a non-2xx answer. */
-export async function apiFetch<T = unknown>(path: string, init: Init = {}): Promise<T> {
-  const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+function authHeaders(): Record<string, string> {
   const token = getAccessToken()
-  if (token) headers.Authorization = `Bearer ${token}`
+  return token ? { Authorization: `Bearer ${token}` } : {}
+}
+
+/**
+ * Calls the Operations API with the bearer token; throws ApiError on a non-2xx answer.
+ * A FormData body goes as-is, so the browser adds the multipart boundary; anything else is JSON.
+ */
+export async function apiFetch<T = unknown>(path: string, init: Init = {}): Promise<T> {
+  const isForm = init.body instanceof FormData
+  const headers: Record<string, string> = { ...(isForm ? {} : { 'Content-Type': 'application/json' }), ...authHeaders() }
   const res = await fetch(`${baseUrl()}${path}`, {
     method: init.method ?? 'GET',
     headers,
-    body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    body: init.body === undefined ? undefined : isForm ? (init.body as FormData) : JSON.stringify(init.body),
   })
   const text = await res.text()
   const body = text ? JSON.parse(text) : undefined
   if (!res.ok) throw new ApiError(res.status, body)
   return body as T
+}
+
+/** Fetches a file (the bearer token rules out a plain link); throws ApiError on a non-2xx answer. */
+export async function apiFetchBlob(path: string): Promise<Blob> {
+  const res = await fetch(`${baseUrl()}${path}`, { headers: authHeaders() })
+  if (!res.ok) throw new ApiError(res.status, undefined)
+  return res.blob()
 }
